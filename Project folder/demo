@@ -1,0 +1,862 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Smart Learning Platform</title>
+    <link rel="stylesheet" href="style.css">
+
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://www.youtube.com/iframe_api"></script>
+
+    <style>
+        .progress-container{
+            width:100%;
+            height:6px;
+            background:#ddd;
+            margin-top:10px;
+            border-radius:5px;
+            overflow:hidden;
+        }
+
+        #watchBar{
+            height:100%;
+            width:0%;
+            background:#4caf50;
+            transition:0.3s;
+        }
+
+        .back-btn{
+            padding:10px;
+            margin-bottom:10px;
+            cursor:pointer;
+            background:#333;
+            color:white;
+            border:none;
+        }
+
+        .card button.selected{
+            background:#4caf50;
+            color:white;
+        }
+    </style>
+</head>
+
+<body>
+
+<div id="sidebar" class="sidebar">
+    <h2>📘 LearnX</h2>
+
+    <div id="studentMenu">
+        <button onclick="loadStudentHome()">Home</button>
+        <button onclick="loadCourses()">Courses</button>
+        <button onclick="loadDashboard()">Dashboard</button>
+        <button onclick="loadAnalytics()">Analytics</button>
+        <button onclick="loadLeaderboard()">Leaderboard</button>
+        <button onclick="logout()">Logout</button>
+    </div>
+
+    <div id="instructorMenu" style="display:none;">
+        <button onclick="loadInstructorHome()">Dashboard</button>
+        <button onclick="loadInstructorCourses()">My Courses</button>
+        <button onclick="logout()">Logout</button>
+    </div>
+
+    <div id="adminMenu" style="display:none;">
+        <button onclick="loadAdminHome()">Dashboard</button>
+        <button onclick="loadUsers()">Users</button>
+        <button onclick="loadReports()">Reports</button>
+        <button onclick="logout()">Logout</button>
+    </div>
+</div>
+
+<div class="main">
+
+    <div class="navbar">
+        <h2>🚀 Student Portal</h2>
+    </div>
+
+    <div id="authBox" class="auth-box">
+        <h2>🔐 Login</h2>
+        <input id="email" placeholder="Email">
+        <input id="password" type="password" placeholder="Password">
+        <button onclick="login()">Login</button>
+
+        <p>Don't have account?</p>
+        <button onclick="showRegister()">Register</button>
+    </div>
+
+    <div id="content"></div>
+
+</div>
+
+<!-- VIDEO MODAL -->
+<div id="videoModal" class="modal" style="display:none;">
+    <div class="modal-content">
+        <span onclick="closeVideo()" class="close">&times;</span>
+
+        <div id="videoFrame"></div>
+
+        <div class="progress-container">
+            <div id="watchBar"></div>
+        </div>
+    </div>
+</div>
+
+<script>
+
+function setupSidebar(){
+
+    let user = getUser();
+    if(!user) return;
+
+    document.getElementById("studentMenu").style.display = "none";
+    document.getElementById("instructorMenu").style.display = "none";
+    document.getElementById("adminMenu").style.display = "none";
+
+    if(user.role === "Student"){
+        document.getElementById("studentMenu").style.display = "block";
+    }
+
+    if(user.role === "Instructor"){
+        document.getElementById("instructorMenu").style.display = "block";
+    }
+
+    if(user.role === "Admin"){
+        document.getElementById("adminMenu").style.display = "block";
+    }
+}
+
+
+const content = document.getElementById("content");
+const authBox = document.getElementById("authBox");
+const videoModal = document.getElementById("videoModal");
+const videoFrame = document.getElementById("videoFrame");
+const watchBar = document.getElementById("watchBar");
+const email = document.getElementById("email");
+const password = document.getElementById("password");
+let player;
+let currentModuleId = null;
+let watchInterval;
+let quizAnswers = {};
+
+// ================= INIT =================
+window.onload = () => {
+    content.style.display = "none";
+};
+
+// ================= AUTH =================
+function showRegister(){
+    authBox.innerHTML = `
+        <h2>Register</h2>
+        <input id="name" placeholder="Name">
+        <input id="email" placeholder="Email">
+        <input id="password" type="password" placeholder="Password">
+
+        <select id="role">
+            <option value="Student">Student</option>
+            <option value="Instructor">Instructor</option>
+            <option value="Admin">Admin</option>
+        </select>
+
+        <button onclick="register()">Register</button>
+        <button onclick="location.reload()">Back</button>
+    `;
+}
+
+async function register(){
+
+    let payload = {
+        name: document.getElementById("name").value,
+        email: document.getElementById("email").value,
+        password: document.getElementById("password").value,
+        role: document.getElementById("role").value
+    };
+
+    let res = await fetch('/register',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(payload)
+    });
+
+    let data = await res.json();
+
+    if(res.ok){
+        alert("Registered successfully 🎉");
+        location.reload();
+    } else {
+        alert(data.error || "Registration failed ❌");
+    }
+}
+
+async function login(){
+
+    let res = await fetch('/login',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+            email: email.value,
+            password: password.value
+        })
+    });
+
+    let user = await res.json();
+
+    if(res.ok){
+
+        localStorage.setItem("user", JSON.stringify(user));
+        setupSidebar();
+        routeByRole();
+        authBox.style.display = "none";
+        content.style.display = "block";
+
+        alert("Login successful 🎉");
+
+    } else {
+        alert("Invalid login ❌");
+    }
+}
+
+function logout(){
+    localStorage.clear();
+    location.reload();
+}
+
+// ================= ROLE UI SAFE =================
+function getUser(){
+    try {
+        return JSON.parse(localStorage.getItem("user"));
+    } catch {
+        return null;
+    }
+}
+
+function initRoleUI(){
+
+    let user = getUser();
+    if(!user) return;
+
+    let adminBtn = document.querySelector("button[onclick='loadAdmin()']");
+    let instBtn = document.querySelector("button[onclick='loadInstructor()']");
+
+    if(user.role === "Student"){
+        if(adminBtn) adminBtn.style.display = "none";
+        if(instBtn) instBtn.style.display = "none";
+    }
+
+    if(user.role === "Instructor"){
+        if(adminBtn) adminBtn.style.display = "none";
+    }
+}
+
+function loadStudentHome(){
+
+    content.innerHTML = `
+    <h2>🎓 Student Dashboard</h2>
+
+    <div class="grid">
+
+        <div class="card" onclick="loadCourses()">
+            <h3>📚 Courses</h3>
+        </div>
+
+        <div class="card" onclick="loadDashboard()">
+            <h3>📊 Progress</h3>
+        </div>
+
+        <div class="card" onclick="loadAnalytics()">
+            <h3>📈 Analytics</h3>
+        </div>
+
+        <div class="card" onclick="loadLeaderboard()">
+            <h3>🏆 Leaderboard</h3>
+        </div>
+
+    </div>`;
+}
+async function loadInstructorHome(){
+
+    let res = await fetch('/instructor_dashboard');
+    let data = await res.json();
+
+    let html = `<h2>👨‍🏫 Instructor Dashboard</h2><div class='grid'>`;
+
+    data.forEach(d=>{
+        html += `
+        <div class="card">
+            <h3>${d.title}</h3>
+            <p>👥 Students: ${d.students}</p>
+        </div>`;
+    });
+
+    html += "</div>";
+    content.innerHTML = html;
+}
+async function loadAdminHome(){
+
+    let res = await fetch('/admin_analytics');
+    let data = await res.json();
+
+    content.innerHTML = `
+    <h2>🛠 Admin Dashboard</h2>
+
+    <div class="grid">
+        <div class="card">
+            <h3>👥 Users</h3>
+            <p>${data.users}</p>
+        </div>
+
+        <div class="card">
+            <h3>📚 Courses</h3>
+            <p>${data.courses}</p>
+        </div>
+    </div>
+
+    <h3>📊 Enrollment Chart</h3>
+    <canvas id="adminChart"></canvas>
+    `;
+
+    setTimeout(()=>{
+
+        new Chart(document.getElementById("adminChart"),{
+            type:'bar',
+            data:{
+                labels:data.enrollments.map(e=>e.title),
+                datasets:[{
+                    label:"Enrollments",
+                    data:data.enrollments.map(e=>e.enrollments)
+                }]
+            }
+        });
+
+    },200);
+}
+
+async function loadLeaderboard(){
+
+    let res = await fetch('/leaderboard/1');
+    let data = await res.json();
+
+    let html = "<h2>🏆 Leaderboard</h2><div class='grid'>";
+
+    data.forEach((u,i)=>{
+        html += `
+        <div class="card">
+            <h3>#${i+1} ${u.name}</h3>
+            <p>Score: ${u.total_score}</p>
+        </div>`;
+    });
+
+    html += "</div>";
+    content.innerHTML = html;
+}
+// ================= COURSES =================
+async function loadCourses(){
+
+    let res = await fetch('/courses');
+    let data = await res.json();
+
+    let html = "<h2>Courses</h2><div class='grid'>";
+
+    data.forEach(c=>{
+        html += `
+        <div class="card">
+
+            <div class="thumb-wrapper" onclick="openVideo('${c.video_url}','course_${c.id}')">
+                <img src="https://img.youtube.com/vi/${getYT(c.video_url)}/0.jpg" class="thumb">
+            </div>
+
+            <h3>${c.title}</h3>
+            <p>${c.description}</p>
+
+            <button onclick="enroll(${c.id})">Enroll</button>
+            <button onclick="viewModules(${c.id})">View</button>
+        </div>`;
+    });
+
+    content.innerHTML = html;
+}
+
+async function loadInstructor(){
+
+    let res = await fetch('/instructor_dashboard');
+    let data = await res.json();
+
+    let html = "<h2>👨‍🏫 Instructor Dashboard</h2><div class='grid'>";
+
+    data.forEach(d=>{
+        html += `
+        <div class="card">
+            <h3>${d.title}</h3>
+            <p>👥 Students: ${d.students}</p>
+        </div>`;
+    });
+
+    html += "</div>";
+    content.innerHTML = html;
+}
+async function loadAdmin(){
+
+    let res = await fetch('/admin_analytics');
+    let data = await res.json();
+
+    let html = `
+    <h2>🛠 Admin Dashboard</h2>
+
+    <div class="grid">
+        <div class="card">
+            <h3>Total Users</h3>
+            <p>${data.users}</p>
+        </div>
+
+        <div class="card">
+            <h3>Total Courses</h3>
+            <p>${data.courses}</p>
+        </div>
+    </div>
+
+    <h3>📊 Enrollment Chart</h3>
+    <canvas id="adminChart"></canvas>
+    `;
+
+    content.innerHTML = html;
+
+    setTimeout(()=>{
+
+        let labels = data.enrollments.map(e=>e.title);
+        let values = data.enrollments.map(e=>e.enrollments);
+
+        new Chart(document.getElementById("adminChart"),{
+            type:'bar',
+            data:{
+                labels:labels,
+                datasets:[{
+                    label:"Enrollments",
+                    data:values
+                }]
+            }
+        });
+
+    },200);
+}
+
+function routeByRole(){
+
+    let user = getUser();
+    if(!user) return;
+
+    authBox.style.display = "none";
+    content.style.display = "block";
+
+    setupSidebar();
+
+    if(user.role === "Student"){
+        loadStudentHome();
+    }
+
+    if(user.role === "Instructor"){
+        loadInstructorHome();
+        loadInstructorTasks(); // IMPORTANT
+    }
+
+    if(user.role === "Admin"){
+        loadAdminHome();
+        loadAdminTasks(); // IMPORTANT
+    }
+}
+
+function loadAdminTasks(){
+
+    content.innerHTML = `
+    <h2>🧠 Admin Task Manager</h2>
+
+    <div class="card">
+        <input id="taskTitle" placeholder="Task Title">
+        <input id="taskDesc" placeholder="Task Description">
+
+        <select id="taskType">
+            <option>Upload Module</option>
+            <option>Evaluate Quiz</option>
+            <option>Update Course</option>
+            <option>Review Student Progress</option>
+        </select>
+
+        <button onclick="createTask()">Assign Task</button>
+    </div>`;
+}
+
+async function createTask(){
+
+    await fetch('/create_task',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({
+            title: taskTitle.value,
+            description: taskDesc.value,
+            type: taskType.value
+        })
+    });
+
+    alert("Task assigned to Instructor 🚀");
+}
+
+async function loadInstructorTasks(){
+
+    let res = await fetch('/instructor_tasks');
+    let data = await res.json();
+
+    let html = `<h2>📌 Instructor Tasks</h2><div class="grid">`;
+
+    data.forEach(t=>{
+        html += `
+        <div class="card">
+            <h3>${t.title}</h3>
+            <p>${t.description}</p>
+            <p><b>Type:</b> ${t.type}</p>
+            <button onclick="completeTask(${t.id})">Complete</button>
+        </div>`;
+    });
+
+    html += "</div>";
+    content.innerHTML = html;
+}
+
+
+function loadStudentAnalytics(){
+
+    let data = {
+        weakTopics: ["DBMS Joins", "Normalization"],
+        prediction: "6 days to complete course",
+        consistency: 78,
+        engagement: 85
+    };
+
+    content.innerHTML = `
+    <h2>📊 Learning Intelligence</h2>
+
+    <div class="grid">
+
+        <div class="card">
+            <h3>⚠ Weak Topics</h3>
+            <p>${data.weakTopics.join(", ")}</p>
+        </div>
+
+        <div class="card">
+            <h3>⏳ Completion Prediction</h3>
+            <p>${data.prediction}</p>
+        </div>
+
+        <div class="card">
+            <h3>🔥 Consistency</h3>
+            <p>${data.consistency}%</p>
+        </div>
+
+        <div class="card">
+            <h3>📈 Engagement</h3>
+            <p>${data.engagement}%</p>
+        </div>
+
+    </div>`;
+}
+async function loadDashboard(){
+    let res = await fetch('/dashboard');
+    let data = await res.json();
+
+    if(!Array.isArray(data) || data.length === 0){
+        content.innerHTML = "<h2>No progress yet 📉</h2>";
+        return;
+    }
+
+    let html = "<h2>📊 Progress</h2><div class='grid'>";
+
+    data.forEach(d=>{
+        html += `
+        <div class="card">
+            <h3>${d.title}</h3>
+            <p>${d.progress}%</p>
+        </div>`;
+    });
+
+    html += "</div>";
+    content.innerHTML = html;
+}
+
+// ================= PLACEHOLDER ADMIN/INSTRUCTOR =================
+
+
+function loadUsers(){
+    content.innerHTML = "<h2>Users Panel (Coming Soon)</h2>";
+}
+
+function loadReports(){
+    content.innerHTML = "<h2>Reports Panel (Coming Soon)</h2>";
+}
+
+function loadInstructorCourses(){
+    content.innerHTML = "<h2>Instructor Courses (Coming Soon)</h2>";
+}
+
+async function loadAnalytics(){
+
+    let res = await fetch('/analytics');
+    let data = await res.json();
+
+    content.innerHTML = `
+    <h2>📈 Analytics</h2>
+
+    <div class="grid">
+
+        <div class="card">
+            <h3>🔥 Consistency</h3>
+            <p>${data.consistency ?? 0}%</p>
+        </div>
+
+        <div class="card">
+            <h3>⚠ Weak Topics</h3>
+            <p>${(data.weakTopics || []).join(", ")}</p>
+        </div>
+
+        <div class="card">
+            <h3>⏳ Completion</h3>
+            <p>${data.prediction ?? "N/A"}</p>
+        </div>
+
+        <div class="card">
+            <h3>📊 Engagement</h3>
+            <p>${data.engagement ?? 0}%</p>
+        </div>
+
+    </div>`;
+}
+
+// ================= ENROLL =================
+async function enroll(id){
+
+    let res = await fetch('/enroll/'+id,{method:'POST'});
+
+    if(res.ok){
+        alert("Enrollment successful 🎉");
+        loadCourses();
+    } else {
+        alert("Already enrolled or error ❌");
+    }
+}
+
+// ================= MODULES =================
+async function viewModules(id){
+
+    let res = await fetch('/modules/'+id);
+    let modules = await res.json();
+
+    let html = `<button class="back-btn" onclick="loadCourses()">⬅ Back</button><div class='grid'>`;
+
+    modules.forEach(m=>{
+
+        let progress = localStorage.getItem("video_"+m.id) || 0;
+
+        html += `
+        <div class="card">
+
+            <h3>${m.title}</h3>
+
+            <div class="thumb-wrapper" onclick="openVideo('${m.video_url}','video_${m.id}')">
+                <img src="https://img.youtube.com/vi/${getYT(m.video_url)}/0.jpg" class="thumb">
+            </div>
+
+            <p data-progress="${m.id}">⏱ Watched: ${progress}%</p>
+
+            <button id="quizBtn_${m.id}" disabled onclick="startQuiz(${m.id},${id})">
+                🔒 Locked (Watch 80%)
+            </button>
+
+        </div>`;
+    });
+
+    content.innerHTML = html;
+}
+
+// ================= VIDEO =================
+function openVideo(url, moduleId){
+
+    if(player){
+        player.destroy();
+        player = null;
+    }
+
+    currentModuleId = moduleId;
+    videoModal.style.display = "flex";
+
+    let videoId = getYT(url);
+    videoFrame.innerHTML = "";
+
+    fetch(`/get_resume/${moduleId}`)
+    .then(r=>r.json())
+    .then(data=>{
+
+        player = new YT.Player('videoFrame',{
+            videoId: videoId,
+            playerVars:{
+                autoplay:1,
+                start: Math.floor(data.time || 0)
+            },
+            events:{onReady: startTracking}
+        });
+
+    });
+}
+
+// ================= TRACKING =================
+
+function startTracking(){
+
+    clearInterval(watchInterval);
+
+    let lastUpdate = 0;
+
+    watchInterval = setInterval(() => {
+
+        if(!player || typeof player.getCurrentTime !== "function") return;
+
+        let duration = player.getDuration();
+        if(!duration) return;
+
+        let currentTime = player.getCurrentTime();
+        let percent = Math.floor((currentTime / duration) * 100);
+
+        percent = Math.max(0, Math.min(100, percent));
+
+        // UI update
+        watchBar.style.width = percent + "%";
+
+        
+        let cleanId = currentModuleId.split("_").pop();
+        localStorage.setItem("video_" + cleanId, percent);
+
+        let text = document.querySelector(`[data-progress='${cleanId}']`);
+        if(text){
+            text.innerText = `⏱ Watched: ${percent}%`;
+        }
+
+        let btn = document.getElementById("quizBtn_" + cleanId);
+
+        if(percent >= 80 && btn){
+            btn.disabled = false;
+            btn.innerText = "📝 Take Quiz";
+        }
+
+        // 🔥 throttled backend update (FIXED)
+        if(Date.now() - lastUpdate > 5000){
+
+            fetch('/update_progress', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({
+                    module_id: cleanId,
+                    progress: percent
+                })
+            });
+
+            lastUpdate = Date.now();
+        }
+
+    }, 1000);
+}
+
+
+// ================= QUIZ =================
+function startQuiz(moduleId, courseId){
+
+    fetch(`/quiz/${moduleId}`)
+    .then(res => res.json())
+    .then(data => {
+
+        quizAnswers = {};
+
+        let html = `<button class="back-btn" onclick="loadCourses()">⬅ Back</button>`;
+        html += `<h2>Quiz</h2>`;
+
+        data.forEach((q,i)=>{
+
+            html += `
+            <div class="card">
+                <p><b>Q${i+1}:</b> ${q.question}</p>
+
+            <button onclick="selectAnswer(${q.id},1,event)" class="quiz-option">
+    A. ${q.option1}
+</button>
+
+<button onclick="selectAnswer(${q.id},2,event)" class="quiz-option">
+    B. ${q.option2}
+</button>
+
+<button onclick="selectAnswer(${q.id},3,event)" class="quiz-option">
+    C. ${q.option3}
+</button>
+
+<button onclick="selectAnswer(${q.id},4,event)" class="quiz-option">
+    D. ${q.option4}
+</button>    
+            </div>
+            `;
+        });
+
+        html += `<button onclick="submitQuiz()" class="back-btn">Submit Quiz</button>`;
+
+        content.innerHTML = html;
+    });
+}
+
+
+// ================= SELECT =================
+function selectAnswer(qid, option, event){
+    quizAnswers[qid] = option;
+
+    let parent = event.target.parentElement;
+    parent.querySelectorAll("button").forEach(b=>b.classList.remove("selected"));
+    event.target.classList.add("selected");
+}
+
+// ================= SUBMIT =================
+function submitQuiz(){
+
+   let moduleId = Number(currentModuleId.split("_").pop());
+
+    fetch('/submit_quiz',{
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({
+            answers: quizAnswers,
+            module_id: moduleId,
+            course_id: 1
+        })
+    })
+    .then(res=>res.json())
+    .then(data=>{
+
+        alert(`Score: ${data.score}/${data.total}`);
+
+        content.innerHTML = `
+        <div class="card">
+            <h2>Quiz Completed 🎯</h2>
+            <h3>${data.score} / ${data.total}</h3>
+            <button onclick="loadCourses()">Back</button>
+        </div>`;
+    });
+}
+
+// ================= CLOSE VIDEO =================
+function closeVideo(){
+    videoModal.style.display="none";
+    if(player) player.destroy();
+    clearInterval(watchInterval);
+    watchBar.style.width="0%";
+}
+
+// ================= YOUTUBE =================
+function getYT(url){
+    let m = url.match(/(?:youtu\.be\/|v=|embed\/|watch\?v=)([a-zA-Z0-9_-]{11})/);
+    return m ? m[1] : null;
+}
+
+</script>
+
+</body>
+</html>
